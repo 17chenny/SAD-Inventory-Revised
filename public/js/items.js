@@ -27,10 +27,10 @@ async function load() {
       <td>${esc(i.spec)}</td>
       <td>${esc(i.unit)}</td>
       <td>${esc(i.location)}</td>
-      <td>${i.book_qty}</td>
+      <td>${i.blind?"盲盤隱藏":i.book_qty}</td>
       <td>${i.is_active ? '啟用' : '<span class="muted">停用</span>'}</td>
       <td>
-        <a href="moves.html?item_id=${i.id}">異動紀錄</a>
+        ${i.blind?'<span class="muted">盲盤期間不顯示異動紀錄</span>':`<a href="moves.html?item_id=${i.id}">異動紀錄</a>`}
         ${isManager ? `
         <button class="small secondary" data-edit="${i.id}">修改</button>
         <button class="small secondary" data-active="${i.id}">${i.is_active ? '停用' : '啟用'}</button>` : ''}

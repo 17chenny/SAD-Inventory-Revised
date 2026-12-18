@@ -16,7 +16,7 @@ async function load() {
   // The register list shows active items with their book quantity, so refresh it every time
   const picked = moveForm.item_id.value;
   moveForm.item_id.innerHTML = optionTags(items.filter((i) => i.is_active)
-    .map((i) => ({ value: i.id, label: `${i.item_no} ${i.name}（帳面 ${i.book_qty} ${i.unit}）` })), picked, '請選擇');
+    .map((i) => ({ value: i.id, label: `${i.item_no} ${i.name}（${i.blind?"盲盤隱藏":`帳面 ${i.book_qty} ${i.unit}`}）` })), picked, '請選擇');
   if (firstLoad) {
     filterForm.item_id.innerHTML = optionTags(
       items.map((i) => ({ value: i.id, label: withOff(`${i.item_no} ${i.name}`, i.is_active) })), linkedItem, '全部');

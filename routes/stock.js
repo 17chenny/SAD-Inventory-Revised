@@ -8,11 +8,30 @@ const { MOVE_TYPES, text, fail, toId, toIntIn, isDate } = require('../lib/valida
 
 // ---------- UI-05 items (FR-STK-01, FR-ADM-01) ----------
 
-function listItems({ query }) {
+function blindItemIds(db, user) {
+  if (user.role === 0) return new Set();
+  return new Set(db.prepare(`
+    SELECT DISTINCT l.item_id
+    FROM count_lines l
+    JOIN counts c ON c.id = l.count_id
+    WHERE c.status = '盤點中'
+      AND c.workflow_version = 2
+      AND l.line_status <> '已完成'
+  `).all().map(r => r.item_id));
+}
+
+function listItems({ query, user }) {
   const keyword = text(query.get('keyword'));
   const where = keyword ? 'WHERE instr(item_no, ?) > 0 OR instr(name, ?) > 0' : '';
   const args = keyword ? [keyword.toUpperCase(), keyword] : [];
   const rows = getDb().prepare(`SELECT * FROM items ${where} ORDER BY item_no`).all(...args);
+  const hidden = blindItemIds(getDb(), user);
+  for (const row of rows) {
+    if (hidden.has(row.id)) {
+      row.book_qty = null;
+      row.blind = true;
+    }
+  }
   return { rows };
 }
 
@@ -76,9 +95,10 @@ function setItemActive({ params, body }) {
 
 // ---------- UI-06 stock moves (FR-STK-02..05) ----------
 
-function listMoves({ query }) {
+function listMoves({ query, user }) {
   const db = getDb();
   const where = [];
+  const hidden = blindItemIds(db, user);
   const args = [];
   const itemId = toId(query.get('item_id'));
   if (itemId) { where.push('m.item_id = ?'); args.push(itemId); }
@@ -90,6 +110,11 @@ function listMoves({ query }) {
   const type = text(query.get('move_type'));
   if (MOVE_TYPES.includes(type)) { where.push('m.move_type = ?'); args.push(type); }
 
+  if (hidden.size) {
+    where.push(`m.item_id NOT IN (${[...hidden].map(() => '?').join(',')})`);
+    args.push(...hidden);
+  }
+
   const rows = db.prepare(`
     SELECT m.*, i.item_no, i.name AS item_name, u.name AS created_by_name
       FROM stock_moves m JOIN items i ON i.id = m.item_id JOIN users u ON u.id = m.created_by
@@ -99,7 +124,8 @@ function listMoves({ query }) {
   return {
     rows,
     // All items for the search filter; the register form shows the active ones only
-    items: db.prepare('SELECT id, item_no, name, unit, book_qty, is_active FROM items ORDER BY item_no').all(),
+    items: db.prepare('SELECT id, item_no, name, unit, book_qty, is_active FROM items ORDER BY item_no').all().map(i =>
+      hidden.has(i.id) ? {...i, book_qty: null, blind: true} : i),
   };
 }
 
@@ -118,7 +144,10 @@ function createMove({ body, user }) {
     const qty = toIntIn(body.qty, 1, 99999);
     if (qty === null) fail('數量須為 1 到 99999 的整數');
     // Step 5: cannot take out more than the book quantity
-    if (type === '出庫' && qty > item.book_qty) fail(`庫存不足：${item.item_no} 帳面只有 ${item.book_qty} ${item.unit}`);
+    const blind = blindItemIds(db, user).has(item.id);
+    if (type === '出庫' && qty > item.book_qty) {
+      fail(blind ? '庫存不足，無法完成出庫' : `庫存不足：${item.item_no} 帳面只有 ${item.book_qty} ${item.unit}`);
+    }
     // Step 6: note
     const note = text(body.note);
     if (note.length > 50) fail('說明不可超過 50 字');
@@ -126,7 +155,9 @@ function createMove({ body, user }) {
     // No check for an open count here (FR-STK-03)
     const change = type === '入庫' ? qty : -qty;
     addMove(db, { itemId: item.id, type, change, note: note || null, countId: null, userId: user.id, time: now() });
-    return { message: `已登錄${type}：${item.item_no} ${signed(change)}，帳面 ${item.book_qty + change}` };
+    return { message: blind
+      ? `已登錄${type}：${item.item_no} ${signed(change)}`
+      : `已登錄${type}：${item.item_no} ${signed(change)}，帳面 ${item.book_qty + change}` };
   });
 }
 
